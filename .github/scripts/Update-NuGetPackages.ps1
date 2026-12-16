@@ -13,13 +13,11 @@ param(
 
     [Parameter()]
     [hashtable]$FrameworkPolicies = @{
-        "net6.0"          = "Skip"
-        "net8.0"          = "Minor"
         "net10.0"         = "Minor"
         "net10.0-windows" = "Minor"
         "net11.0"         = "Minor"
         "net11.0-windows" = "Minor"
-        "netstandard2.0"  = "Minor"
+        "netstandard2.0"  = "Skip"
     },
 
     [Parameter()]
