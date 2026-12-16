@@ -193,20 +193,20 @@ jobs:
 
           if [ "$MERGE_STATE" = "CLEAN" ]; then
             echo "Pull Request #$PR_NUMBER has no blocking requirements; completing merge immediately..."
-            gh pr merge "$PR_NUMBER" --squash --delete-branch
+            gh pr merge "$PR_NUMBER" --rebase --delete-branch
           else
             AUTO_MERGE_ENABLED=$(gh pr view "$PR_NUMBER" --json autoMergeRequest --jq '.autoMergeRequest != null')
             if [ "$AUTO_MERGE_ENABLED" = "true" ]; then
               echo "Auto-merge is already enabled on Pull Request #$PR_NUMBER."
             else
               echo "Enabling auto-merge on Pull Request #$PR_NUMBER..."
-              if gh pr merge "$PR_NUMBER" --auto --squash --delete-branch 2>"$MERGE_ERR_FILE"; then
+              if gh pr merge "$PR_NUMBER" --auto --rebase --delete-branch 2>"$MERGE_ERR_FILE"; then
                 echo "Auto-merge enabled on Pull Request #$PR_NUMBER."
               else
                 MERGE_ERR=$(cat "$MERGE_ERR_FILE")
                 if echo "$MERGE_ERR" | grep -qi "clean status"; then
                   echo "Pull Request #$PR_NUMBER transitioned to clean status; completing merge immediately..."
-                  gh pr merge "$PR_NUMBER" --squash --delete-branch
+                  gh pr merge "$PR_NUMBER" --rebase --delete-branch
                 else
                   echo "::error::Failed to enable auto-merge on Pull Request #$PR_NUMBER: $MERGE_ERR"
                   exit 1
