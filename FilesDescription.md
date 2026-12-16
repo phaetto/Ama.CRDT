@@ -1,10 +1,12 @@
 | File Path | Description |
 | --- | --- |
 | `$/.editorconfig` | Configures coding standards, formatting rules, and enables specific .NET analyzer rules such as CA2007 for enforcing `ConfigureAwait` usage. |
+| `$/.github/scripts/Update-NuGetPackages.ps1` | PowerShell script that updates NuGet `PackageReference` versions across `.csproj` files while respecting per-TFM policies, .NET-aligned package major-version caps, and GitHub Actions outputs/summaries. |
 | `$/.github/workflows/ci.yml` | GitHub Actions workflow for building and testing the project on pushes to non-master branches and on pull requests to master, supporting .NET 10 and .NET 11. |
 | `$/.github/workflows/codeql.yml` | No description provided. |
 | `$/.github/workflows/publish-preview-to-nuget.yml` | GitHub Actions workflow for building, testing, and publishing preview packages to NuGet on pushes to master, supporting .NET 10 and .NET 11. |
 | `$/.github/workflows/publish-release-to-nuget-manual.yml` | GitHub Actions workflow for manually building, testing, and publishing stable release packages to NuGet, supporting .NET 10 and .NET 11. |
+| `$/.github/workflows/update-nuget-packages.yml` | Weekly scheduled (and manually dispatchable) GitHub Actions workflow that runs `Update-NuGetPackages.ps1`, verifies restore/build/test/pack, opens or updates a Pull Request against `master`, and auto-completes (auto-merges) it when all checks succeed. |
 | `$/.gitignore` | No description provided. |
 | `$/Ama.CRDT.Analyzers.UnitTests/Ama.CRDT.Analyzers.UnitTests.csproj` | The project file for the unit tests of the Roslyn analyzers. |
 | `$/Ama.CRDT.Analyzers.UnitTests/CrdtDecoratorBehaviorAnalyzerTests.cs` | Contains unit tests for `CrdtDecoratorBehaviorAnalyzer`, verifying it correctly allows valid behavior DI registrations and reports diagnostics for unsupported ones. |
