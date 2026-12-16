@@ -1,0 +1,241 @@
+name: Update NuGet Packages
+
+on:
+  schedule:
+    # Run every Monday at 06:00 UTC
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      include_prerelease:
+        description: 'Include prerelease packages for all frameworks'
+        required: false
+        type: boolean
+        default: false
+      include_prerelease_for_major:
+        description: 'Include prerelease packages for frameworks with Major policy'
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: 'Run in WhatIf mode without modifying files or creating a PR'
+        required: false
+        type: boolean
+        default: false
+      auto_merge:
+        description: 'Automatically merge (or enable auto-merge on) the PR when all checks succeed'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-nuget-packages
+  cancel-in-progress: false
+
+env:
+  SOLUTION_FILE: 'Ama.CRDT.slnx'
+  FSCHECK_MAX_TESTS: 100
+
+jobs:
+  update-nuget-packages:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+          dotnet-quality: 'preview'
+
+      - name: Update NuGet packages
+        id: update-packages
+        shell: pwsh
+        run: |
+          $scriptParams = @{
+            AllProjects       = $true
+            SrcFolder         = "${{ github.workspace }}"
+            SummaryOutputPath = "${{ runner.temp }}/nuget-updates.md"
+          }
+
+          if ("${{ inputs.include_prerelease }}" -eq "true") {
+            $scriptParams.IncludePrerelease = $true
+          }
+
+          if ("${{ inputs.include_prerelease_for_major }}" -eq "true") {
+            $scriptParams.IncludePrereleaseForMajor = $true
+          }
+
+          if ("${{ inputs.dry_run }}" -eq "true") {
+            $scriptParams.WhatIf = $true
+          }
+
+          & "${{ github.workspace }}/.github/scripts/Update-NuGetPackages.ps1" @scriptParams
+
+      - name: Check for changes
+        id: git-status
+        shell: bash
+        run: |
+          if [ -n "$(git status --porcelain -- '*.csproj')" ]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore solution
+        if: steps.git-status.outputs.has_changes == 'true'
+        run: dotnet restore ${{ env.SOLUTION_FILE }}
+
+      - name: Build solution
+        if: steps.git-status.outputs.has_changes == 'true'
+        run: dotnet build ${{ env.SOLUTION_FILE }} --configuration Release --no-restore
+
+      - name: Run tests
+        if: steps.git-status.outputs.has_changes == 'true'
+        run: dotnet test ${{ env.SOLUTION_FILE }} --configuration Release --no-build --verbosity normal
+
+      - name: Pack and Verify Analyzers
+        if: steps.git-status.outputs.has_changes == 'true'
+        run: |
+          dotnet pack Ama.CRDT/Ama.CRDT.csproj --configuration Release --no-build --output ${{ runner.temp }}/nuget
+          for nupkg in ${{ runner.temp }}/nuget/Ama.CRDT.*.nupkg; do
+            echo "Inspecting $nupkg..."
+            CONTENTS=$(unzip -l "$nupkg")
+            echo "$CONTENTS" | grep -q "analyzers/dotnet/cs/Ama.CRDT.Analyzers.dll" || { echo "Error: Ama.CRDT.Analyzers.dll is missing from $nupkg!"; exit 1; }
+            echo "$CONTENTS" | grep -q "analyzers/dotnet/cs/Ama.CRDT.SourceGenerators.dll" || { echo "Error: Ama.CRDT.SourceGenerators.dll is missing from $nupkg!"; exit 1; }
+          done
+
+      - name: Create or update Pull Request
+        id: create-pr
+        if: steps.git-status.outputs.has_changes == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BRANCH_NAME="chore/update-nuget-packages"
+          PR_TITLE="chore(deps): update NuGet packages"
+          PR_BODY_FILE="${{ runner.temp }}/nuget-updates.md"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -B "$BRANCH_NAME"
+          git add -u -- '*.csproj'
+          git commit -m "$PR_TITLE"
+
+          NEED_PUSH=true
+          if git fetch origin "$BRANCH_NAME" 2>/dev/null; then
+            if [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "origin/$BRANCH_NAME^{tree}")" ] && \
+               [ "$(git rev-parse 'HEAD^')" = "$(git rev-parse "origin/$BRANCH_NAME^")" ]; then
+              NEED_PUSH=false
+              echo "Branch $BRANCH_NAME already has identical changes on the latest master."
+            fi
+          fi
+
+          if [ "$NEED_PUSH" = "true" ]; then
+            git push --force origin "$BRANCH_NAME"
+          fi
+
+          EXISTING_PR=$(gh pr list \
+            --base master \
+            --head "$BRANCH_NAME" \
+            --state open \
+            --json number \
+            --jq '.[0].number // empty')
+
+          if [ -n "$EXISTING_PR" ]; then
+            echo "Updating existing Pull Request #$EXISTING_PR..."
+            gh pr edit "$EXISTING_PR" \
+              --title "$PR_TITLE" \
+              --body-file "$PR_BODY_FILE"
+            PR_NUMBER="$EXISTING_PR"
+          else
+            echo "Creating new Pull Request..."
+            PR_URL=$(gh pr create \
+              --base master \
+              --head "$BRANCH_NAME" \
+              --title "$PR_TITLE" \
+              --body-file "$PR_BODY_FILE" | tail -n 1)
+            echo "Created Pull Request: $PR_URL"
+            PR_NUMBER="${PR_URL##*/}"
+          fi
+
+          echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+
+      - name: Enable auto-merge on Pull Request
+        if: steps.git-status.outputs.has_changes == 'true' && (github.event_name != 'workflow_dispatch' || inputs.auto_merge == true) && steps.create-pr.outputs.pr_number != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PR_NUMBER="${{ steps.create-pr.outputs.pr_number }}"
+          MERGE_ERR_FILE="${{ runner.temp }}/merge_err.txt"
+
+          MERGE_STATE="UNKNOWN"
+          for i in 1 2 3 4 5; do
+            MERGE_STATE=$(gh pr view "$PR_NUMBER" --json mergeStateStatus --jq '.mergeStateStatus // "UNKNOWN"')
+            if [ "$MERGE_STATE" != "UNKNOWN" ]; then
+              break
+            fi
+            echo "Waiting for GitHub to compute merge state for Pull Request #$PR_NUMBER (attempt $i/5)..."
+            sleep 2
+          done
+
+          echo "Pull Request #$PR_NUMBER merge state: $MERGE_STATE"
+
+          if [ "$MERGE_STATE" = "CLEAN" ]; then
+            echo "Pull Request #$PR_NUMBER has no blocking requirements; completing merge immediately..."
+            gh pr merge "$PR_NUMBER" --squash --delete-branch
+          else
+            AUTO_MERGE_ENABLED=$(gh pr view "$PR_NUMBER" --json autoMergeRequest --jq '.autoMergeRequest != null')
+            if [ "$AUTO_MERGE_ENABLED" = "true" ]; then
+              echo "Auto-merge is already enabled on Pull Request #$PR_NUMBER."
+            else
+              echo "Enabling auto-merge on Pull Request #$PR_NUMBER..."
+              if gh pr merge "$PR_NUMBER" --auto --squash --delete-branch 2>"$MERGE_ERR_FILE"; then
+                echo "Auto-merge enabled on Pull Request #$PR_NUMBER."
+              else
+                MERGE_ERR=$(cat "$MERGE_ERR_FILE")
+                if echo "$MERGE_ERR" | grep -qi "clean status"; then
+                  echo "Pull Request #$PR_NUMBER transitioned to clean status; completing merge immediately..."
+                  gh pr merge "$PR_NUMBER" --squash --delete-branch
+                else
+                  echo "::error::Failed to enable auto-merge on Pull Request #$PR_NUMBER: $MERGE_ERR"
+                  exit 1
+                fi
+              fi
+            fi
+          fi
+
+          if [ "$NEED_PUSH" = "true" ]; then
+            git push --force origin "$BRANCH_NAME"
+          fi
+
+          EXISTING_PR=$(gh pr list \
+            --base master \
+            --head "$BRANCH_NAME" \
+            --state open \
+            --json number \
+            --jq '.[0].number // empty')
+
+          if [ -n "$EXISTING_PR" ]; then
+            echo "Updating existing Pull Request #$EXISTING_PR..."
+            gh pr edit "$EXISTING_PR" \
+              --title "$PR_TITLE" \
+              --body-file "$PR_BODY_FILE"
+          else
+            echo "Creating new Pull Request..."
+            gh pr create \
+              --base master \
+              --head "$BRANCH_NAME" \
+              --title "$PR_TITLE" \
+              --body-file "$PR_BODY_FILE"
+          fi
