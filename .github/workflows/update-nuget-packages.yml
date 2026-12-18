@@ -214,28 +214,3 @@ jobs:
               fi
             fi
           fi
-
-          if [ "$NEED_PUSH" = "true" ]; then
-            git push --force origin "$BRANCH_NAME"
-          fi
-
-          EXISTING_PR=$(gh pr list \
-            --base master \
-            --head "$BRANCH_NAME" \
-            --state open \
-            --json number \
-            --jq '.[0].number // empty')
-
-          if [ -n "$EXISTING_PR" ]; then
-            echo "Updating existing Pull Request #$EXISTING_PR..."
-            gh pr edit "$EXISTING_PR" \
-              --title "$PR_TITLE" \
-              --body-file "$PR_BODY_FILE"
-          else
-            echo "Creating new Pull Request..."
-            gh pr create \
-              --base master \
-              --head "$BRANCH_NAME" \
-              --title "$PR_TITLE" \
-              --body-file "$PR_BODY_FILE"
-          fi
